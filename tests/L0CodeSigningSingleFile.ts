@@ -21,7 +21,7 @@ tmr.setInput("hashingAlgorithm", hashingAlgorithm);
 tmr.setInput("files", filePaths);
 tmr.setVariableName("SECURE_FILE_PATH", certificatePath);
 
-let answers: mockanswer.TaskLibAnswers = <mockanswer.TaskLibAnswers>{
+const answers: Required<Pick<mockanswer.TaskLibAnswers, "exec" | "findMatch">> = {
     findMatch: {
         "DllToSign.dll": [
             "DllToSign.dll"

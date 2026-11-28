@@ -27,7 +27,7 @@ tmr.setInput("signToolLocation", signToolPath);
 tmr.setInput("description", description);
 tmr.setVariableName("SECURE_FILE_PATH", certificatePath);
 
-let answers: mockanswer.TaskLibAnswers = <mockanswer.TaskLibAnswers>{
+const answers: Required<Pick<mockanswer.TaskLibAnswers, "exec" | "findMatch">> = {
     findMatch: {
         "DllToSign.dll": [
             "DllToSign.dll"

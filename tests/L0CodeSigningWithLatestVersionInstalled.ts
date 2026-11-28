@@ -24,7 +24,12 @@ tmr.setInput("description", description);
 tmr.setInput("signToolLocationMethod", "latest");
 tmr.setVariableName("SECURE_FILE_PATH", certificatePath);
 
-let answers: mockanswer.TaskLibAnswers = <mockanswer.TaskLibAnswers>{
+tmr.registerMock("fs", {
+    existsSync: (filePath: string) => filePath === "C:\\Program Files (x86)\\Windows Kits\\10\\bin\\" || filePath === signToolPath,
+    readdirSync: () => ["10.0.18362.0", "10.0.9.0", "10.0.10000.0"]
+});
+
+const answers: Required<Pick<mockanswer.TaskLibAnswers, "exec" | "findMatch">> = {
     findMatch: {
         "DllToSign.dll": [
             "DllToSign.dll"

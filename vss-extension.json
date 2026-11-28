@@ -1,10 +1,10 @@
 {
     "manifestVersion": 1,
-    "id": "codesigning",
-    "name": "Code Signing",
-    "version": "0.0.0",
-    "public": true,
-    "publisher": "stefankert",
+    "id": "codesigning-modern",
+    "name": "Code Signing (Node 24)",
+    "version": "3.0.0",
+    "public": false,
+    "publisher": "local-codesigning",
     "targets": [
         {
             "id": "Microsoft.VisualStudio.Services"

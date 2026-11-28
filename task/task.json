@@ -1,7 +1,7 @@
 {
-  "id": "0e0f3bf7-d96c-45d6-aa76-f9afb71fb77e",
-  "name": "codesigning",
-  "friendlyName": "Code Signing",
+  "id": "055b89fe-ff47-4b89-9a6f-2f209b40130a",
+  "name": "codesigningmodern",
+  "friendlyName": "Code Signing (Node 24)",
   "description": "Codesign assemblies and applications",
   "author": "Stefan Kert",
   "helpMarkDown": "[More Information](https://github.com/StefanKert/azuredevops-codesigning-task#readme)",
@@ -10,14 +10,14 @@
     "Build",
     "Release"
   ],
-  "demands": [],
+  "demands": ["Agent.OS -equals Windows_NT"],
   "version": {
-    "Major": "0",
-    "Minor": "0",
-    "Patch": "0"
+    "Major": 3,
+    "Minor": 0,
+    "Patch": 0
   },
-  "minimumAgentVersion": "2.116.0",
-  "instanceNameFormat": "Code Signing $(filePath)",
+  "minimumAgentVersion": "4.265.1",
+  "instanceNameFormat": "Code Signing $(files)",
   "inputs": [
     {
       "name": "secureFileId",
@@ -50,6 +50,17 @@
       "defaultValue": "http://timestamp.digicert.com",
       "required": true,
       "helpMarkDown": "Absolute Url of the timestamp server to use."
+    },
+    {
+      "name": "timestampProtocol",
+      "type": "pickList",
+      "label": "Timestamp protocol",
+      "defaultValue": "authenticode",
+      "required": true,
+      "options": {
+        "authenticode": "Authenticode (legacy compatibility)",
+        "rfc3161": "RFC 3161 (SHA256 timestamp)"
+      }
     },
     {
       "name": "hashingAlgorithm",
@@ -90,18 +101,18 @@
     }
   ],
   "prejobexecution": {
-    "Node": {
+    "Node24": {
       "target": "precodesigning.js",
       "argumentFormat": ""
     }
   },
   "execution": {
-    "Node": {
+    "Node24": {
       "target": "codesigning.js"
     }
   },
   "postjobexecution": {
-    "Node": {
+    "Node24": {
       "target": "postcodesigning.js",
       "argumentFormat": ""
     }

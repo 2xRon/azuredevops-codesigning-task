@@ -29,7 +29,7 @@ tmr.setInput("files", files);
 
 process.env["VSTS_TASKVARIABLE_SECURE_FILE_PATH"] = certificatePath;
 
-let answers: mockanswer.TaskLibAnswers = <mockanswer.TaskLibAnswers>{
+const answers: Required<Pick<mockanswer.TaskLibAnswers, "exec" | "findMatch">> = {
     findMatch: {},
     exec: {}
 };

@@ -1,9 +1,10 @@
 {
   "compilerOptions": {
-      "target": "ES6",
-      "module": "commonjs",
+      "target": "ES2022",
+      "module": "Node16",
       "sourceMap": true,
-      "moduleResolution": "node"
+      "moduleResolution": "Node16",
+      "strict": true
   },
   "include": [
       "task/*.ts",

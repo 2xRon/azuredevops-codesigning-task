@@ -1,6 +1,6 @@
 {
-  "name": "stefankert.azuredevops-codesigning-task",
-  "version": "2.2.0",
+  "name": "azuredevops-codesigning-task-modern",
+  "version": "3.0.0",
   "description": "Build task for Azure DevOps that gives the user the ability to codesign assemblies and applications.",
   "author": "Stefan Kert",
   "license": "MIT",
@@ -21,33 +21,34 @@
     "certificate"
   ],
   "dependencies": {
-    "azure-devops-node-api": "^7.2.0",
-    "azure-pipelines-task-lib": "^2.8.0"
+    "azure-devops-node-api": "^17.0.2",
+    "azure-pipelines-task-lib": "^5.283.3"
+  },
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "overrides": {
+    "glob": "^14.0.6",
+    "mocha": {
+      "minimatch": "^11.0.9",
+      "diff": "^9.0.0",
+      "serialize-javascript": "^7.1.4"
+    }
   },
   "scripts": {
     "build": "tsc -p .",
-    "postbuild": "npm run package",
-    "package": "tfx extension create --rev-version",
-    "testlocal": "tsc -p . && mocha ./tests/L0.js",
-    "test": "tsc && mocha ./tests/L0.js --reporter mocha-junit-reporter"
+    "package": "npm run build && node scripts/package.cjs",
+    "testlocal": "npm run build && mocha tests/L0.cjs tests/lifecycle.test.cjs",
+    "test": "npm run build && mocha tests/L0.cjs tests/lifecycle.test.cjs --reporter mocha-junit-reporter --reporter-options mochaFile=TEST-RESULTS.xml",
+    "test:integration": "npm run build && mocha tests/integration.test.cjs"
   },
   "devDependencies": {
-    "@types/mocha": "^5.2.6",
-    "@types/node": "^9.6.2",
-    "@types/q": "^1.5.0",
-    "mocha-junit-reporter": "^1.18.0",
-    "gulp": "^4.0.0",
-    "gulp-debug": "^3.0.0",
-    "gulp-typescript": "^4.0.2",
-    "tfx-cli": "^0.6.3",
-    "typescript": "^2.9.2",
-    "del": "^2.2.2",
-    "mocha": "^6.0.2",
-    "plugin-error": "^1.0.1",
-    "semver": "^5.5.0",
-    "shelljs": "^0.7.5",
-    "fancy-log": "^1.3.2",
-    "merge-stream": "^1.0.1",
-    "minimist": "^1.2.0"
+    "@types/mocha": "^10.0.10",
+    "@types/node": "^24.0.0",
+    "@types/q": "^1.5.8",
+    "mocha": "^11.8.0",
+    "mocha-junit-reporter": "^2.2.1",
+    "tfx-cli": "^0.24.2",
+    "typescript": "^5.9.3"
   }
 }

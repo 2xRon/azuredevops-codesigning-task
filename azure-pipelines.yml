@@ -6,32 +6,35 @@ trigger:
     - refs/tags/*
 
 pool:
-  vmImage: windows-2019
+  vmImage: windows-2025
 
 steps:
-- powershell: |
-    npm install --loglevel=error
-  displayName: 'npm install prerequisites'
+- task: UseNode@1
+  displayName: 'Use Node.js 24'
+  inputs:
+    version: '24.x'
 
-- powershell: ./node_modules/.bin/gulp package
-  displayName: 'npm install and build'
+- script: npm ci --ignore-scripts
+  displayName: 'Restore locked dependencies'
 
-- powershell: npm run test
+- script: npm test
   displayName: 'Run Tests'
 
 - task: PublishTestResults@2
   condition: succeededOrFailed()
   inputs:
     testRunner: JUnit
-    testResultsFiles: '**/TEST-RESULTS.xml'
+    testResultsFiles: 'TEST-RESULTS.xml'
+    failTaskOnFailedTests: true
 
-- task: CopyFiles@1
+- script: npm run package
+  displayName: 'Package private extension'
+
+- task: CopyFiles@2
   displayName: Copy Files to - $(build.artifactstagingdirectory)
   inputs:
     SourceFolder: '$(build.sourcesdirectory)'
-    Contents: |
-      **\*.vsix
-      _build\**
+    Contents: '_packages\*.vsix'
     TargetFolder: '$(build.artifactstagingdirectory)'
 
 - task: PublishBuildArtifacts@1

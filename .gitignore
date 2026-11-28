@@ -61,5 +61,9 @@ typings/
 *.js
 *.js.map
 !gulpFile.js
+!scripts/*.cjs
+!tests/*.cjs
+TEST-RESULTS.xml
+.taskkey
 _build
 _packages
