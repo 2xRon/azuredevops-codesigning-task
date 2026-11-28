@@ -55,7 +55,7 @@
       "name": "timestampProtocol",
       "type": "pickList",
       "label": "Timestamp protocol",
-      "defaultValue": "authenticode",
+      "defaultValue": "rfc3161",
       "required": true,
       "options": {
         "authenticode": "Authenticode (legacy compatibility)",
@@ -96,16 +96,10 @@
       "label": "Path to signtool.exe",
       "defaultValue": "",
       "required": true,
-      "helpMarkDown": "Optionally supply the path to singtool.",
+      "helpMarkDown": "Optionally supply the path to signtool.",
       "visibleRule": "signToolLocationMethod = location"
     }
   ],
-  "prejobexecution": {
-    "Node24": {
-      "target": "precodesigning.js",
-      "argumentFormat": ""
-    }
-  },
   "execution": {
     "Node24": {
       "target": "codesigning.js"
@@ -119,6 +113,7 @@
   },
   "messages": {
     "NoMatchingFiles": "No matching files were found with search pattern: %s",
+    "FileNotFound": "File to sign was not found: %s",
     "DeleteSecureFileFailed": "Failed to delete secure file downloaded from the server: %s"
   }
 }

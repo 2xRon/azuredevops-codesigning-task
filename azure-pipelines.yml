@@ -6,7 +6,9 @@ trigger:
     - refs/tags/*
 
 pool:
-  vmImage: windows-2025
+  name: BuildAgents
+  demands:
+  - Agent.OS -equals Windows_NT
 
 steps:
 - task: UseNode@1

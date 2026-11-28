@@ -19,7 +19,7 @@ function loadTask(name, mocks) {
 function taskLibrary(inputs = {}) {
     const results = [];
     const secrets = [];
-    const variables = new Map([['SECURE_FILE_PATH', 'certificate.pfx']]);
+    const variables = new Map();
     return {
         results, secrets, variables, TaskResult: { Failed: 'Failed' },
         setResourcePath() {}, debug() {},
@@ -43,47 +43,79 @@ function taskLibrary(inputs = {}) {
     };
 }
 
+function fakeDownloader(events, options) {
+    return class {
+        constructor() {
+            if (options.constructorError) throw options.constructorError;
+            events.push('construct');
+        }
+        getSecureFileTempDownloadPath(id) {
+            events.push(`path:${id}`);
+            return 'certificate.pfx';
+        }
+        async downloadSecureFile(id) {
+            events.push(`download:${id}`);
+            if (options.downloadError) throw options.downloadError;
+            return 'certificate.pfx';
+        }
+        deleteSecureFile(id) {
+            events.push(`delete:${id}`);
+            if (options.deleteError) throw options.deleteError;
+        }
+    };
+}
+
 describe('Node 24 signing lifecycle', () => {
     const inputs = {
-        signCertPassword: 'test-password', timeServer: 'http://timestamp.digicert.com',
+        secureFileId: 'id', signCertPassword: 'test-password', timeServer: 'http://timestamp.digicert.com',
         hashingAlgorithm: 'SHA256', files: 'output\\*.@(exe|dll)'
     };
 
     async function sign(overrides = {}, options = {}) {
         const lib = taskLibrary({ ...inputs, ...overrides });
         const calls = [];
+        const events = [];
         lib.findMatch = (root, patterns) => {
             lib.patterns = patterns;
+            events.push('findMatch');
             return options.files || ['output.dll', 'output.exe'];
+        };
+        const setTaskVariable = lib.setTaskVariable;
+        lib.setTaskVariable = (name, value, secret) => {
+            events.push(`variable:${name}`);
+            setTaskVariable(name, value, secret);
         };
         lib.tool = tool => {
             const args = [];
             return {
                 arg: arg => args.push(...(Array.isArray(arg) ? arg : [arg])),
-                exec: async () => {
-                    calls.push({ tool, args });
+                exec: async execOptions => {
+                    calls.push({ tool, args, execOptions });
+                    events.push('sign');
                     return options.exitCode || 0;
                 }
             };
         };
-        if (options.missingCertificate) lib.variables.clear();
-        const mocks = { 'azure-pipelines-task-lib/task': lib };
+        const mocks = {
+            'azure-pipelines-task-lib/task': lib,
+            './securefiledownloader': { SecureFileDownloader: fakeDownloader(events, options) }
+        };
         if (options.fs) mocks.fs = options.fs;
         await loadTask('codesigning', mocks).result;
-        return { lib, calls };
+        return { lib, calls, events };
     }
 
-    it('signs both EXE and DLL, preserves legacy timestamps, and masks the password', async () => {
+    it('signs both EXE and DLL with RFC 3161 timestamps by default and masks the password', async () => {
         const { lib, calls } = await sign();
         assert.equal(lib.results.length, 0);
         assert.equal(calls.length, 2);
-        assert.deepEqual(calls[0].args, ['sign', '/fd', 'SHA256', '/t', inputs.timeServer, '/f', 'certificate.pfx', '/p', inputs.signCertPassword, 'output.dll']);
-        assert.deepEqual(lib.secrets, [inputs.signCertPassword]);
+        assert.deepEqual(calls[0].args, ['sign', '/fd', 'SHA256', '/tr', inputs.timeServer, '/td', 'SHA256', '/f', 'certificate.pfx', '/p', inputs.signCertPassword, 'output.dll']);
+        assert.deepEqual(lib.secrets, [inputs.signCertPassword, 'certificate.pfx']);
     });
 
-    it('uses SHA256 RFC3161 timestamps when selected', async () => {
-        const { calls } = await sign({ timestampProtocol: 'rfc3161' });
-        assert.deepEqual(calls[0].args.slice(3, 7), ['/tr', inputs.timeServer, '/td', 'SHA256']);
+    it('uses legacy Authenticode timestamps when selected', async () => {
+        const { calls } = await sign({ timestampProtocol: 'authenticode' });
+        assert.deepEqual(calls[0].args.slice(3, 5), ['/t', inputs.timeServer]);
     });
 
     it('accepts multiple newline-separated file patterns', async () => {
@@ -91,29 +123,74 @@ describe('Node 24 signing lifecycle', () => {
         assert.deepEqual(Array.from(lib.patterns), ['output\\*.exe', 'output\\*.dll']);
     });
 
-    it('fails with no matches', async () => {
-        const { lib, calls } = await sign({}, { files: [] });
+    it('downloads the certificate only after finding files, registers cleanup first, and deletes it after signing', async () => {
+        const { events } = await sign();
+        assert.deepEqual(events, ['findMatch', 'construct', 'path:id', 'variable:SECURE_FILE_PATH', 'download:id', 'sign', 'sign', 'delete:id']);
+    });
+
+    it('fails with no matches and downloads nothing', async () => {
+        const { lib, calls, events } = await sign({}, { files: [] });
         assert.equal(calls.length, 0);
         assert.match(lib.results[0].message, /NoMatchingFiles/);
+        assert.equal(events.includes('construct'), false);
     });
 
-    it('fails instead of reporting success on a SignTool error', async () => {
-        const { lib, calls } = await sign({}, { exitCode: 1 });
-        assert.equal(calls.length, 1);
-        assert.match(lib.results[0].message, /exit code 1/);
-    });
-
-    it('fails when the certificate was not downloaded', async () => {
-        const { lib, calls } = await sign({}, { missingCertificate: true });
+    it('fails when an exact path does not exist', async () => {
+        const { lib, calls, events } = await sign({ files: 'output.dll\r\nmissing\\App.dll' }, { files: ['output.dll'] });
         assert.equal(calls.length, 0);
-        assert.match(lib.results[0].message, /not downloaded/);
+        assert.match(lib.results[0].message, /FileNotFound: missing\\App\.dll/);
+        assert.equal(events.includes('construct'), false);
+    });
+
+    it('signs an existing exact path literally, even when it contains glob characters', async () => {
+        const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'codesigning-exact-'));
+        try {
+            const file = path.join(directory, 'lib[1]', 'App.dll');
+            fs.mkdirSync(path.dirname(file));
+            fs.writeFileSync(file, 'test output');
+            const { lib, calls } = await sign({ files: file });
+            assert.equal(lib.results.length, 0);
+            assert.equal(lib.patterns, undefined);
+            assert.equal(calls.length, 1);
+            assert.equal(calls[0].args.at(-1), file);
+        } finally {
+            fs.rmSync(directory, { recursive: true });
+        }
+    });
+
+    it('names the file and still deletes the certificate on a SignTool error', async () => {
+        const { lib, calls, events } = await sign({}, { exitCode: 1 });
+        assert.equal(calls.length, 1);
+        assert.equal(calls[0].execOptions.ignoreReturnCode, true);
+        assert.match(lib.results[0].message, /SignTool failed with exit code 1 for output\.dll/);
+        assert.equal(events.at(-1), 'delete:id');
+    });
+
+    it('reports a failed download, signs nothing and deletes the partial file', async () => {
+        const { lib, calls, events } = await sign({}, { downloadError: new Error('download failed') });
+        assert.equal(calls.length, 0);
+        assert.match(lib.results[0].message, /download failed/);
+        assert.equal(events.at(-1), 'delete:id');
+    });
+
+    it('reports downloader constructor failures', async () => {
+        const { lib, calls, events } = await sign({}, { constructorError: new Error('missing credentials') });
+        assert.equal(calls.length, 0);
+        assert.match(lib.results[0].message, /missing credentials/);
+        assert.equal(events.some(event => event.startsWith('delete')), false);
+    });
+
+    it('fails explicitly if deleting the certificate fails', async () => {
+        const { lib } = await sign({}, { deleteError: new Error('access denied') });
+        assert.match(lib.results.at(-1).message, /DeleteSecureFileFailed: access denied/);
     });
 
     it('rejects unsupported timestamp and tool-location values', async () => {
         for (const override of [{ timestampProtocol: 'invalid' }, { signToolLocationMethod: 'invalid' }]) {
-            const { lib, calls } = await sign(override);
+            const { lib, calls, events } = await sign(override);
             assert.equal(calls.length, 0);
             assert.match(lib.results[0].message, /Unsupported/);
+            assert.equal(events.includes('construct'), false);
         }
     });
 
@@ -135,34 +212,9 @@ describe('Node 24 signing lifecycle', () => {
         assert.match(lib.results[0].message, /No versioned Windows SDK/);
     });
 
-    it('registers certificate cleanup before a failed pre-job download', async () => {
-        const lib = taskLibrary({ secureFileId: 'id' });
-        lib.variables.clear();
-        class Downloader {
-            getSecureFileTempDownloadPath() { return 'partial.pfx'; }
-            async downloadSecureFile() {
-                assert.equal(lib.variables.get('SECURE_FILE_PATH'), 'partial.pfx');
-                throw new Error('download failed');
-            }
-        }
-        await loadTask('precodesigning', {
-            'azure-pipelines-task-lib/task': lib, './securefiledownloader': { SecureFileDownloader: Downloader }
-        }).result;
-        assert.equal(lib.results[0].message, 'download failed');
-        assert.deepEqual(lib.secrets, ['partial.pfx']);
-    });
-
-    it('reports constructor failures through the pre-job task result', async () => {
-        const lib = taskLibrary({ secureFileId: 'id' });
-        class Downloader { constructor() { throw new Error('missing credentials'); } }
-        await loadTask('precodesigning', {
-            'azure-pipelines-task-lib/task': lib, './securefiledownloader': { SecureFileDownloader: Downloader }
-        }).result;
-        assert.equal(lib.results[0].message, 'missing credentials');
-    });
-
-    it('removes the downloaded certificate in the post-job', async () => {
+    it('removes a leftover certificate in the post-job', async () => {
         const lib = taskLibrary();
+        lib.variables.set('SECURE_FILE_PATH', 'certificate.pfx');
         let deleted;
         lib.exist = () => true;
         await loadTask('postcodesigning', {
@@ -172,8 +224,9 @@ describe('Node 24 signing lifecycle', () => {
         assert.equal(lib.results.length, 0);
     });
 
-    it('fails explicitly if certificate cleanup fails', async () => {
+    it('fails explicitly if post-job cleanup fails', async () => {
         const lib = taskLibrary();
+        lib.variables.set('SECURE_FILE_PATH', 'certificate.pfx');
         lib.exist = () => true;
         await loadTask('postcodesigning', {
             'azure-pipelines-task-lib/task': lib, fs: { unlinkSync: () => { throw new Error('access denied'); } }
@@ -181,9 +234,10 @@ describe('Node 24 signing lifecycle', () => {
         assert.match(lib.results[0].message, /DeleteSecureFileFailed: access denied/);
     });
 
-    it('uses only Node24 in every task phase', () => {
+    it('runs the main step and post-job on Node24 only, with no pre-job', () => {
         const manifest = require('../task/task.json');
-        for (const phase of ['prejobexecution', 'execution', 'postjobexecution']) {
+        assert.equal(manifest.prejobexecution, undefined);
+        for (const phase of ['execution', 'postjobexecution']) {
             assert.deepEqual(Object.keys(manifest[phase]), ['Node24']);
         }
         assert.equal(manifest.minimumAgentVersion, '4.265.1');
@@ -228,6 +282,13 @@ describe('Secure file streaming', function () {
         assert.deepEqual(calls[0], ['project', 'id', 'ticket', false]);
         helper.deleteSecureFile('id');
         assert.equal(fs.existsSync(target), false);
+    });
+
+    it('rejects an HTTP error status without writing the PFX', async () => {
+        const response = Object.assign(Readable.from(['<html>Unauthorized</html>']), { statusCode: 401, statusMessage: 'Unauthorized' });
+        const { helper } = downloader(response);
+        await assert.rejects(helper.downloadSecureFile('id'), /HTTP 401 Unauthorized/);
+        assert.deepEqual(fs.readdirSync(directory), []);
     });
 
     it('gives concurrent instances distinct certificate paths', () => {

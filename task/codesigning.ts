@@ -2,13 +2,12 @@ import path = require("path");
 import tl = require("azure-pipelines-task-lib/task");
 import { ToolRunner } from "azure-pipelines-task-lib/toolrunner";
 import fs = require("fs");
+import * as sec from "./securefiledownloader";
 
-async function sign(signToolPath: string, filePath: string, hashingAlgorithm: string, timeServer: string, signCertPassword: string, description: string | undefined, timestampProtocol: string): Promise<number> {
+const globSyntax = /[*?[\]{}]|[@+!]\(/;
+
+async function sign(signToolPath: string, certificatePath: string, filePath: string, hashingAlgorithm: string, timeServer: string, signCertPassword: string, description: string | undefined, timestampProtocol: string): Promise<number> {
   const signToolRunner: ToolRunner = tl.tool(signToolPath);
-  const secureFilePath = tl.getTaskVariable("SECURE_FILE_PATH");
-  if (!secureFilePath) {
-    throw new Error("The signing certificate was not downloaded by the pre-job task.");
-  }
   console.log("Signing file: " + filePath);
 
   signToolRunner.arg("sign");
@@ -18,23 +17,64 @@ async function sign(signToolPath: string, filePath: string, hashingAlgorithm: st
   } else {
     signToolRunner.arg(["/t", timeServer]);
   }
-  signToolRunner.arg(["/f", secureFilePath]);
+  signToolRunner.arg(["/f", certificatePath]);
   signToolRunner.arg(["/p", signCertPassword]);
   if(description) {
     signToolRunner.arg(["/d", description]);
   }
   signToolRunner.arg(filePath);
 
-  return signToolRunner.exec({ silent: false });
+  // Otherwise exec rejects on failure with a message that doesn't name the file.
+  return signToolRunner.exec({ silent: false, ignoreReturnCode: true });
+}
+
+/**
+ * Lines that are existing files taken literally are used as-is, so exact paths containing glob
+ * characters such as [ ] still match. The rest go to findMatch; any of those without glob syntax
+ * must match, so a missing exact path fails instead of being skipped.
+ */
+function resolveFilesToSign(root: string, filesInput: string): string[] {
+  const isExcludeOrComment = (line: string) => /^[!#]/.test(line);
+  const exactFiles: string[] = [];
+  const globs: string[] = [];
+  for (const line of filesInput.split(/\r?\n/).map(line => line.trim()).filter(line => line.length > 0)) {
+    const candidate = path.resolve(root, line);
+    if (!isExcludeOrComment(line) && fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+      exactFiles.push(candidate);
+    } else {
+      globs.push(line);
+    }
+  }
+
+  const key = (file: string) => path.resolve(root, file).toLowerCase();
+  const matched = globs.length > 0 ? tl.findMatch(root, globs) : [];
+  const matchedKeys = new Set(matched.map(key));
+  for (const line of globs.filter(line => !isExcludeOrComment(line) && !globSyntax.test(line))) {
+    if (!matchedKeys.has(key(line))) {
+      throw new Error(tl.loc("FileNotFound", line));
+    }
+  }
+
+  const files = new Map<string, string>();
+  for (const file of [...exactFiles, ...matched]) {
+    if (!files.has(key(file))) {
+      files.set(key(file), file);
+    }
+  }
+  return [...files.values()];
 }
 
 async function run(): Promise<void> {
+  let downloader: sec.SecureFileDownloader | undefined;
+  let secureFileId = "";
+  let certificatePath: string | undefined;
   try {
     tl.setResourcePath(path.join(__dirname, "task.json"));
 
     if (process.platform !== "win32") {
       throw new Error("Code Signing requires a Windows agent.");
     }
+    secureFileId = tl.getInputRequired("secureFileId");
     const signCertPassword = tl.getInputRequired("signCertPassword");
     tl.setSecret(signCertPassword);
     const timeServer = tl.getInputRequired("timeServer");
@@ -42,7 +82,7 @@ async function run(): Promise<void> {
     const filesPattern = tl.getInputRequired("files");
     const signToolLocationMethod = tl.getInput("signToolLocationMethod", false) || "builtin";
     const description = tl.getInput("description", false);
-    const timestampProtocol = tl.getInput("timestampProtocol", false) || "authenticode";
+    const timestampProtocol = tl.getInput("timestampProtocol", false) || "rfc3161";
     if (!["authenticode", "rfc3161"].includes(timestampProtocol)) {
       throw new Error(`Unsupported timestamp protocol: ${timestampProtocol}`);
     }
@@ -65,12 +105,19 @@ async function run(): Promise<void> {
       throw new Error(`Unsupported SignTool location method: ${signToolLocationMethod}`);
     }
 
-    const filesToSign = tl.findMatch(tl.getVariable("System.DefaultWorkingDirectory") || process.cwd(), filesPattern.split(/\r?\n/).filter(pattern => pattern.trim().length > 0));
-    if (!filesToSign || filesToSign.length === 0) {
+    const filesToSign = resolveFilesToSign(tl.getVariable("System.DefaultWorkingDirectory") || process.cwd(), filesPattern);
+    if (filesToSign.length === 0) {
       throw new Error(tl.loc("NoMatchingFiles", filesPattern));
     }
-    for (let filePath of filesToSign) {
-      const exitCode = await sign(signToolPath, filePath, hashingAlgorithm, timeServer, signCertPassword, description, timestampProtocol);
+
+    downloader = new sec.SecureFileDownloader();
+    certificatePath = downloader.getSecureFileTempDownloadPath(secureFileId);
+    // Registered before the download so the post-job removes a partial file if this step is killed.
+    tl.setTaskVariable("SECURE_FILE_PATH", certificatePath, true);
+    await downloader.downloadSecureFile(secureFileId);
+
+    for (const filePath of filesToSign) {
+      const exitCode = await sign(signToolPath, certificatePath, filePath, hashingAlgorithm, timeServer, signCertPassword, description, timestampProtocol);
       if (exitCode !== 0) {
         throw new Error(`SignTool failed with exit code ${exitCode} for ${filePath}`);
       }
@@ -78,6 +125,14 @@ async function run(): Promise<void> {
     }
   } catch (err) {
     tl.setResult(tl.TaskResult.Failed, `${err}`);
+  } finally {
+    if (downloader && certificatePath) {
+      try {
+        downloader.deleteSecureFile(secureFileId);
+      } catch (err) {
+        tl.setResult(tl.TaskResult.Failed, tl.loc("DeleteSecureFileFailed", err instanceof Error ? err.message : String(err)));
+      }
+    }
   }
 }
 

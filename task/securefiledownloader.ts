@@ -1,4 +1,5 @@
 import fs = require("fs");
+import http = require("http");
 import path = require("path");
 import { randomUUID } from "node:crypto";
 import { pipeline } from "node:stream/promises";
@@ -39,6 +40,13 @@ export class SecureFileDownloader {
             secureFileId,
             ticket,
             false);
+
+        // The API returns the raw response whatever its status, so an error page would otherwise be saved as the PFX.
+        const response = secureFile as http.IncomingMessage;
+        if (typeof response.statusCode === "number" && (response.statusCode < 200 || response.statusCode > 299)) {
+            response.resume();
+            throw new Error(`Downloading secure file ${secureFileId} failed: HTTP ${response.statusCode} ${response.statusMessage ?? ""}`.trim());
+        }
 
         await pipeline(secureFile, fs.createWriteStream(tempDownloadPath, { flags: "wx" }));
         tl.debug("Downloaded secure file contents to: " + tempDownloadPath);

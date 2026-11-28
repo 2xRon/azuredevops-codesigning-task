@@ -1,6 +1,7 @@
 import mockanswer = require("azure-pipelines-task-lib/mock-answer");
 import tmrm = require("azure-pipelines-task-lib/mock-run");
 import path = require("path");
+import { mockSecureFileDownload } from "./secureFileMock";
 
 let taskPath: string = path.join(__dirname, "../task", "codesigning.js");
 let tmr: tmrm.TaskMockRunner = new tmrm.TaskMockRunner(taskPath);
@@ -21,7 +22,7 @@ tmr.setInput("hashingAlgorithm", hashingAlgorithm);
 tmr.setInput("files", filePaths);
 tmr.setInput("signToolLocationMethod", "location");
 tmr.setInput("signToolLocation", signToolPath);
-tmr.setVariableName("SECURE_FILE_PATH", certificatePath);
+mockSecureFileDownload(tmr, certificatePath);
 
 const answers: Required<Pick<mockanswer.TaskLibAnswers, "exec" | "findMatch">> = {
     findMatch: {
@@ -31,7 +32,7 @@ const answers: Required<Pick<mockanswer.TaskLibAnswers, "exec" | "findMatch">> =
     },
     exec: {}
 };
-answers.exec[`${signToolPath} sign /fd ${hashingAlgorithm} /t ${timeServer} /f ${certificatePath} /p ${signCertPassword} ${fileToSign}`] = {
+answers.exec[`${signToolPath} sign /fd ${hashingAlgorithm} /tr ${timeServer} /td SHA256 /f ${certificatePath} /p ${signCertPassword} ${fileToSign}`] = {
     code: 0,
     stdout: `Successfully signed ${fileToSign}`
 };
